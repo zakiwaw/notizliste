@@ -1,7 +1,18 @@
+import type { MouseEvent } from "react";
 import { Pencil } from "lucide-react";
 
-export const SsccRow = ({ code, text, opts, done, onToggle, onEdit, onShow }) => {
-  const stop = (e) => e.stopPropagation();
+interface Props {
+  code: string;
+  text?: string;
+  opts?: string[];
+  done: boolean;
+  onToggle: () => void;
+  onEdit: () => void;
+  onShow: () => void;
+}
+
+export const SsccRow = ({ code, text, opts, done, onToggle, onEdit, onShow }: Props) => {
+  const stop = (e: MouseEvent) => e.stopPropagation();
   return (
     <span className={`note-child${done ? " sn-is-done" : ""}`} onClick={stop} data-testid={`sscc-row-${code}`}>
       <span className="sn-row">

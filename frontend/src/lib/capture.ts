@@ -1,84 +1,129 @@
-// capture.js – Etiketten-Erfassung (TN / SSCC / AN) für die Notizliste.
+// capture.ts – Etiketten-Erfassung (TN / SSCC / AN) für die Notizliste.
 // Keine festen Abhängigkeiten: zxing-wasm `readBarcodes` und eine OCR-Funktion werden übergeben.
 //
 // Einbau in die Scanner-Komponente:
-// 1. import { createCapture, createTesseractOcr } from './capture.js';  (readBarcodes aus 'zxing-wasm/reader', Tesseract = tesseract.js 5)
-// 2. Einmal beim Start der Kamera: const cap = createCapture({ readBarcodes, ocr: await createTesseractOcr(Tesseract) });
-// 3. Im bestehenden ~120-ms-Takt: const r = await cap.feed(videoElement);  (ganzer Frame in voller Auflösung; nächsten Aufruf erst nach dem await)
-// 4. Wenn r.fertig: r.typ / r.tn / r.ssc / r.an übernehmen (r.konfidenz 0..1), danach cap.reset() für das nächste Etikett.
-// 5. Alte Logik (Zeichenkorrektur O→0 usw., eigene 2-Lesungen-Regel, 180°-Flip) für diese Werte entfernen, das macht capture.js.
+// 1. const cap = createCapture({ readBarcodes, ocr });
+// 2. Im Takt: const r = await cap.feed(imageData);  (nächsten Aufruf erst nach dem await)
+// 3. Wenn r.fertig: r.typ / r.tn / r.ssc / r.an übernehmen (r.konfidenz 0..1), danach cap.reset() für das nächste Etikett.
+import type { ReaderOptions, ReadResult } from "zxing-wasm/reader";
+
+type Position = ReadResult["position"];
+
+/** Bild für die Texterkennung (RGBA wie ImageData) */
+export interface OcrImage {
+  data: Uint8ClampedArray;
+  width: number;
+  height: number;
+}
+
+interface Zone {
+  dx: number; dy: number; w: number; h: number;
+  /** erwartete Schrifthöhe relativ zur Barcodebreite */
+  th: number;
+  /** Pixel pro Barcodebreite im Ausschnitt */
+  px: number;
+}
 
 const CONFIG = {
-  stimmen: 2,          // gleiche Lesungen für Text (AN/Reference)
-  stimmenBarcode: 1,   // Barcodes sind per Prüfzeichen/Prüfziffer abgesichert
-  fenster: 8,          // so viele letzte Lesungen zählen
-  mehrheit: 0.6,       // Mindestanteil des Siegers (pro Wert bzw. pro Ziffernposition)
-  ocrNachFrames: 1,    // Typ-2-Texterkennung erst nach so vielen Frames ohne oberen Barcode
+  stimmen: 2, // gleiche Lesungen für Text (AN/Reference)
+  stimmenBarcode: 1, // Barcodes sind per Prüfzeichen/Prüfziffer abgesichert
+  fenster: 8, // so viele letzte Lesungen zählen
+  mehrheit: 0.6, // Mindestanteil des Siegers (pro Wert bzw. pro Ziffernposition)
+  ocrNachFrames: 1, // Typ-2-Texterkennung erst nach so vielen Frames ohne oberen Barcode
   // Textzonen relativ zur SSCC-Barcodebreite W (dx/dy = Mitte, w/h = Größe, px = Pixel pro W im Crop)
   zonen: {
     // th = erwartete Schrifthöhe; die Textzeile wird innerhalb der (großzügigen) Zone gesucht
-    an:  { dx: 0.02, dy: -1.535, w: 0.86, h: 0.40, th: 0.143, px: 300 },
+    an: { dx: 0.02, dy: -1.535, w: 0.86, h: 0.40, th: 0.143, px: 300 },
     ref: { dx: 0.02, dy: -0.966, w: 0.66, h: 0.26, th: 0.08, px: 560 },
-  },
+  } satisfies Record<string, Zone>,
   zxing: {
-    formats: ['Code128', 'Code39'], tryHarder: true, tryRotate: false, tryInvert: false,
-    tryDownscale: true, maxNumberOfSymbols: 4, textMode: 'Plain',
-  },
+    formats: ["Code128", "Code39"],
+    tryHarder: true,
+    tryRotate: false,
+    tryInvert: false,
+    tryDownscale: true,
+    maxNumberOfSymbols: 4,
+    textMode: "Plain",
+  } satisfies ReaderOptions,
 };
 
 const RE_TN = /^\d{10}$/, RE_SSCC = /^00\d{18}$/, RE_AN = /^D\d{7}$/;
 
 // GS1 Modulo 10 über die 18 SSCC-Ziffern (ohne AI "00").
-export function ssccGueltig(s) {
+export function ssccGueltig(s: string): boolean {
   if (!RE_SSCC.test(s)) return false;
   let sum = 0;
   for (let i = 0; i < 17; i++) sum += +s[2 + i] * (i % 2 === 0 ? 3 : 1);
   return (10 - (sum % 10)) % 10 === +s[19];
 }
 
+interface Stimme {
+  wert: string;
+  konfidenz: number;
+}
+
 // Abstimmung über mehrere Frames; proPosition=true stimmt jede Ziffernstelle einzeln ab.
 class Abstimmung {
-  constructor(proPosition, pruefe, stimmen) { this.pp = proPosition; this.ok = pruefe; this.l = []; this.st = stimmen; }
-  add(v) { this.l.push(v); if (this.l.length > CONFIG.fenster) this.l.shift(); }
-  get() {
+  private l: string[] = [];
+  constructor(private pp: boolean, private ok: (wert: string) => boolean, private st: number) {}
+
+  add(v: string): void {
+    this.l.push(v);
+    if (this.l.length > CONFIG.fenster) this.l.shift();
+  }
+
+  get(): Stimme | null {
     const n = this.l.length;
     if (n < this.st) return null;
-    const sieger = (werte) => {
-      const z = {};
+    const sieger = (werte: string[]) => {
+      const z: Record<string, number> = {};
       for (const w of werte) z[w] = (z[w] || 0) + 1;
       const [wert, c] = Object.entries(z).sort((a, b) => b[1] - a[1])[0];
       return c >= this.st && c / n >= CONFIG.mehrheit ? { wert, c } : null;
     };
-    let wert, min = n;
+    let wert: string, min = n;
     if (this.pp) {
-      wert = '';
+      wert = "";
       for (let p = 0; p < this.l[0].length; p++) {
         const s = sieger(this.l.map((x) => x[p]));
         if (!s) return null;
-        wert += s.wert; min = Math.min(min, s.c);
+        wert += s.wert;
+        min = Math.min(min, s.c);
       }
     } else {
       const s = sieger(this.l);
       if (!s) return null;
-      wert = s.wert; min = s.c;
+      wert = s.wert;
+      min = s.c;
     }
     if (!this.ok(wert)) return null;
     return { wert, konfidenz: (min / n) * Math.min(1, min / 3) };
   }
 }
 
-function toImageData(q) {
-  if (q && q.data && q.width) return q;
-  const w = q.videoWidth || q.width, h = q.videoHeight || q.height;
-  const c = toImageData.c || (toImageData.c = document.createElement('canvas'));
-  c.width = w; c.height = h;
-  const ctx = c.getContext('2d', { willReadFrequently: true });
-  ctx.drawImage(q, 0, 0, w, h);
+let scratch: HTMLCanvasElement | undefined;
+
+type Quelle = ImageData | HTMLCanvasElement | HTMLVideoElement;
+
+function toImageData(q: Quelle): ImageData {
+  if ("data" in q && q.width) return q;
+  const w = (q as HTMLVideoElement).videoWidth || q.width, h = (q as HTMLVideoElement).videoHeight || q.height;
+  const c = scratch || (scratch = document.createElement("canvas"));
+  c.width = w;
+  c.height = h;
+  const ctx = c.getContext("2d", { willReadFrequently: true })!;
+  ctx.drawImage(q as CanvasImageSource, 0, 0, w, h);
   return ctx.getImageData(0, 0, w, h);
 }
 
+interface Gray {
+  g: Float32Array;
+  w: number;
+  h: number;
+}
+
 // Gedrehten Ausschnitt als Graustufenbild holen (bilinear), u = Leserichtung, v = nach unten im Etikett.
-function warp(img, cx, cy, ux, uy, zone, W) {
+function warp(img: ImageData, cx: number, cy: number, ux: number, uy: number, zone: Zone, W: number): Gray {
   const ow = Math.round(zone.w * zone.px), oh = Math.round(zone.h * zone.px);
   const g = new Float32Array(ow * oh), vx = -uy, vy = ux, k = W / zone.px;
   const { data, width, height } = img;
@@ -89,7 +134,7 @@ function warp(img, cx, cy, ux, uy, zone, W) {
     const x0 = Math.floor(x), y0 = Math.floor(y);
     if (x0 < 0 || y0 < 0 || x0 >= width - 1 || y0 >= height - 1) { g[j * ow + i] = 255; continue; }
     const fx = x - x0, fy = y - y0, o = (y0 * width + x0) * 4;
-    const gr = (p) => 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
+    const gr = (p: number) => 0.299 * data[p] + 0.587 * data[p + 1] + 0.114 * data[p + 2];
     g[j * ow + i] = (gr(o) * (1 - fx) + gr(o + 4) * fx) * (1 - fy)
       + (gr(o + width * 4) * (1 - fx) + gr(o + width * 4 + 4) * fx) * fy;
   }
@@ -98,7 +143,7 @@ function warp(img, cx, cy, ux, uy, zone, W) {
 
 // Schärfen (Unsharp 3x3) + adaptive Schwelle (Bradley, Integralbild) + Textzeile ausschneiden -> RGBA.
 // soll = erwartete Schrifthöhe in Pixeln; ohne passende Zeile -> null.
-function vorverarbeiten({ g, w, h }, soll) {
+function vorverarbeiten({ g, w, h }: Gray, soll: number): OcrImage | null {
   const s = new Float32Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x;
@@ -118,7 +163,7 @@ function vorverarbeiten({ g, w, h }, soll) {
     if (s[y * w + x] < mean * 0.82) { bin[y * w + x] = 1; zeile[y] += 1 / w; }
   }
   // Textband suchen: Zeilen mit Tinte, aber keine Rahmenlinien (>85 % Tinte); Höhe nahe an soll, möglichst mittig
-  let best = null;
+  let best: { a: number; b: number; d: number } | null = null;
   for (let y = 0, a = -1; y <= h; y++) {
     const text = y < h && zeile[y] > 0.03 && zeile[y] < 0.85;
     if (text && a < 0) a = y;
@@ -138,11 +183,15 @@ function vorverarbeiten({ g, w, h }, soll) {
   return { data: out, width: W2, height: H2 };
 }
 
+interface Lage {
+  cx: number; cy: number; ux: number; uy: number; W: number;
+}
+
 // zxing liefert bei schrägen Barcodes nur eine waagerechte Scanlinie. Hier: echte Richtung (Strukturtensor
 // der Balkenkanten), echte Breite und echte Mitte (Balkenhöhe abtasten) bestimmen.
-function barcodeLage(img, P) {
+function barcodeLage(img: ImageData, P: Position): Lage {
   const { data, width, height } = img;
-  const G = (x, y) => {
+  const G = (x: number, y: number) => {
     x = Math.round(x); y = Math.round(y);
     if (x < 0 || y < 0 || x >= width || y >= height) return 128;
     const o = (y * width + x) * 4;
@@ -157,9 +206,9 @@ function barcodeLage(img, P) {
   // Winkel suchen: Projektion entlang der Balken ist bei richtigem Winkel am schärfsten
   const a0 = Math.atan2(uy, ux), W0 = W;
   let best = -1, bw = a0;
-  const schaerfe = (w) => {
+  const schaerfe = (w: number) => {
     const c = Math.cos(w), sn = Math.sin(w);
-    let prev = null, e = 0;
+    let prev: number | null = null, e = 0;
     for (let s = -0.42 * W0; s <= 0.42 * W0; s++) {
       let p = 0;
       for (let t = -0.03 * W0; t <= 0.03 * W0; t += 2) p += G(cx + s * c - t * sn, cy + s * sn + t * c);
@@ -177,12 +226,12 @@ function barcodeLage(img, P) {
   }
   ux = Math.cos(bw); uy = Math.sin(bw);
   W = W0 * Math.cos(bw - a0);
-    const kontrast = (t) => {
+  const kontrast = (t: number) => {
     let n = 0, a = 0, q = 0;
     for (let s = -0.4 * W; s <= 0.4 * W; s += 2) { const g = G(cx + s * ux - t * uy, cy + s * uy + t * ux); n++; a += g; q += g * g; }
     return Math.sqrt(Math.max(0, q / n - (a / n) ** 2));
   };
-  const k0 = kontrast(0), rand = (r) => {
+  const k0 = kontrast(0), rand = (r: number) => {
     let t = 0;
     while (Math.abs(t) < 0.6 * W && kontrast(t + r * 0.01 * W) > 0.6 * k0) t += r * 0.01 * W;
     return t;
@@ -192,14 +241,37 @@ function barcodeLage(img, P) {
   return { cx, cy, ux, uy, W };
 }
 
+export interface CaptureResult {
+  /** 1 = Etikett mit TN-Barcode oben, 2 = Etikett ohne oberen Barcode (AN + Reference als Text) */
+  typ: 1 | 2 | null;
+  tn: string | null;
+  ssc: string | null;
+  an: string | null;
+  konfidenz: number;
+  fertig: boolean;
+}
+
+export interface CaptureOptions {
+  readBarcodes: (img: ImageData, opts: ReaderOptions) => Promise<ReadResult[]>;
+  ocr?: (bild: OcrImage) => Promise<string>;
+  debug?: (name: string, bild: OcrImage) => void;
+}
+
+export interface Capture {
+  feed: (quelle: Quelle) => Promise<CaptureResult>;
+  reset: () => void;
+}
+
 /**
  * createCapture({ readBarcodes, ocr })
  *   readBarcodes: aus 'zxing-wasm/reader'
- *   ocr: async (imageData) => string   (siehe createTesseractOcr)
+ *   ocr: async (imageData) => string   (siehe createTesseractOcr in ocr.ts)
  * feed(canvas | video | ImageData) -> { typ, tn, ssc, an, konfidenz, fertig }
  */
-export function createCapture({ readBarcodes, ocr, debug }) {
-  let v, ohneTn, flip, ocrLaeuft;
+export function createCapture({ readBarcodes, ocr, debug }: CaptureOptions): Capture {
+  interface Stimmen { ssc: Abstimmung; tn: Abstimmung; an: Abstimmung; ref: Abstimmung }
+  let v!: Stimmen;
+  let ohneTn = 0, flip = false, ocrLaeuft = false;
   const reset = () => {
     v = {
       ssc: new Abstimmung(false, ssccGueltig, CONFIG.stimmenBarcode),
@@ -211,33 +283,35 @@ export function createCapture({ readBarcodes, ocr, debug }) {
   };
   reset();
 
-  async function leseText(img, pos) {
+  async function leseText(img: ImageData, pos: Position) {
     const geo = barcodeLage(img, pos);
-    let { cx, cy, ux, uy, W } = geo;
+    const { cx, cy, W } = geo;
+    let { ux, uy } = geo;
     if (W < 80) return; // Barcode zu klein im Bild -> Text nicht lesbar
     if (flip) { ux = -ux; uy = -uy; }
-    const lies = async (name) => {
-      const z = CONFIG.zonen[name], bild = vorverarbeiten(warp(img, cx, cy, ux, uy, z, W), z.th * z.px);
-      if (!bild) return '';
+    const lies = async (name: keyof typeof CONFIG.zonen) => {
+      const z: Zone = CONFIG.zonen[name], bild = vorverarbeiten(warp(img, cx, cy, ux, uy, z, W), z.th * z.px);
+      if (!bild) return "";
       if (debug) debug(name, bild);
-      return (await ocr(bild)).replace(/\s/g, '');
+      return (await ocr!(bild)).replace(/\s/g, "");
     };
     // Bereits sicher gelesene Zone nicht erneut erkennen (halbiert die OCR-Zeit pro Frame)
     const anFest = !!v.an.get(), refFest = !!v.ref.get();
-    const an = anFest ? '' : await lies('an'), ref = refFest ? '' : await lies('ref');
+    const an = anFest ? "" : await lies("an"), ref = refFest ? "" : await lies("ref");
     const anOk = RE_AN.test(an), refOk = RE_TN.test(ref);
     if (anOk) v.an.add(an);
     if (refOk) v.ref.add(ref);
     if (!anOk && !refOk && !anFest && !refFest) flip = !flip; // 180°-Rückfall, falls die Barcode-Richtung nicht stimmt
   }
 
-  async function feed(quelle) {
+  async function feed(quelle: Quelle): Promise<CaptureResult> {
     const img = toImageData(quelle);
     const codes = await readBarcodes(img, CONFIG.zxing);
-    let sscc = null, tn = null;
+    let sscc: { text: string; position: Position } | null = null;
+    let tn: { text: string } | null = null;
     for (const c of codes) {
       if (c.isValid === false) continue;
-      const t = c.text.replace(/[()\s]/g, '');
+      const t = c.text.replace(/[()\s]/g, "");
       if (ssccGueltig(t)) sscc = { text: t, position: c.position };
       else if (RE_TN.test(t)) tn = { text: t };
     }
@@ -252,26 +326,13 @@ export function createCapture({ readBarcodes, ocr, debug }) {
     return ergebnis();
   }
 
-  function ergebnis() {
+  function ergebnis(): CaptureResult {
     const ssc = v.ssc.get(), tn = v.tn.get(), an = v.an.get(), ref = v.ref.get();
-    const k = (...x) => Math.round(Math.min(...x.map((y) => y.konfidenz)) * 100) / 100;
+    const k = (...x: Stimme[]) => Math.round(Math.min(...x.map((y) => y.konfidenz)) * 100) / 100;
     if (ssc && tn) return { typ: 1, tn: tn.wert, ssc: ssc.wert, an: null, konfidenz: k(ssc, tn), fertig: true };
     if (ssc && an && ref) return { typ: 2, tn: ref.wert, ssc: ssc.wert, an: an.wert, konfidenz: k(ssc, an, ref), fertig: true };
-    return { typ: null, tn: (tn || ref || {}).wert || null, ssc: ssc ? ssc.wert : null, an: an ? an.wert : null, konfidenz: 0, fertig: false };
+    return { typ: null, tn: (tn || ref)?.wert || null, ssc: ssc ? ssc.wert : null, an: an ? an.wert : null, konfidenz: 0, fertig: false };
   }
 
   return { feed, reset };
 }
-
-// Browser-Adapter für tesseract.js 5: ein Worker, nur Ziffern + D, eine Textzeile.
-export async function createTesseractOcr(Tesseract, options) {
-  const worker = await Tesseract.createWorker('eng', 1, options);
-  await worker.setParameters({ tessedit_char_whitelist: '0123456789D', tessedit_pageseg_mode: '7' });
-  const c = document.createElement('canvas');
-  return async (bild) => {
-    c.width = bild.width; c.height = bild.height;
-    c.getContext('2d').putImageData(new ImageData(bild.data, bild.width, bild.height), 0, 0);
-    return (await worker.recognize(c)).data.text;
-  };
-}
-

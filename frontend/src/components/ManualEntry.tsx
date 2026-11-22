@@ -1,9 +1,14 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import { RE_TN, RE_AN, isValidSscc } from "@/lib/notes";
 
-const digits = (v) => v.replace(/\D/g, "");
+const digits = (v: string) => v.replace(/\D/g, "");
 
-export const ManualEntry = ({ onSubmit, onClose }) => {
+interface Props {
+  onSubmit: (tn: string, sscc: string, an?: string) => void;
+  onClose: () => void;
+}
+
+export const ManualEntry = ({ onSubmit, onClose }: Props) => {
   const [tn, setTn] = useState("");
   const [sscc, setSscc] = useState("");
   const [an, setAn] = useState("");
@@ -12,7 +17,7 @@ export const ManualEntry = ({ onSubmit, onClose }) => {
   const tnOk = RE_TN.test(tn), ssccOk = isValidSscc(sscc), anOk = !an || RE_AN.test(an);
   const ssccHint = sscc.length === 20 && !ssccOk ? "Prüfziffer stimmt nicht" : `${sscc.length}/20`;
 
-  const submit = (e) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault();
     setTried(true);
     if (tnOk && ssccOk && anOk) onSubmit(tn, sscc, an || undefined);

@@ -1,56 +1,59 @@
 import { useEffect, useState } from "react";
 import { ssccList, uid } from "@/lib/notes";
+import type { Note } from "@/types";
 
 const KEY = "notizliste.v1";
 
-const load = () => {
+const load = (): Note[] => {
   try {
-    return JSON.parse(localStorage.getItem(KEY)) || [];
+    return JSON.parse(localStorage.getItem(KEY) ?? "null") || [];
   } catch {
     return [];
   }
 };
 
-const pick = (obj, keep) => (obj ? Object.fromEntries(Object.entries(obj).filter(([k]) => keep.includes(k))) : obj);
+const pick = <T,>(obj: Record<string, T> | undefined, keep: string[]) =>
+  obj ? Object.fromEntries(Object.entries(obj).filter(([k]) => keep.includes(k))) : obj;
 
 export const useNotes = () => {
-  const [notes, setNotes] = useState(load);
+  const [notes, setNotes] = useState<Note[]>(load);
 
   useEffect(() => {
     localStorage.setItem(KEY, JSON.stringify(notes));
   }, [notes]);
 
-  const update = (id, fn) => setNotes((prev) => prev.map((n) => (n.id === id ? fn(n) : n)));
+  const update = (id: string, fn: (n: Note) => Note) => setNotes((prev) => prev.map((n) => (n.id === id ? fn(n) : n)));
 
-  const add = (note) =>
+  const add = (note: Partial<Note>) =>
     setNotes((prev) => [{ id: uid(), completed: false, rawCodes: [], type: "manual", createdAt: Date.now(), ...note }, ...prev]);
 
-  const toggle = (id) =>
+  const toggle = (id: string) =>
     update(id, (n) => ({
       ...n,
       completed: !n.completed,
       ...(n.type === "label" ? { ssccDone: n.completed ? {} : Object.fromEntries(ssccList(n).map((c) => [c, true])) } : {}),
     }));
 
-  const remove = (id) => setNotes((prev) => prev.filter((n) => n.id !== id));
+  const remove = (id: string) => setNotes((prev) => prev.filter((n) => n.id !== id));
 
   const clearCompleted = () =>
     setNotes((prev) =>
       prev
         .filter((n) => !n.completed)
         .map((n) => {
-          if (n.type !== "label" || !n.ssccDone) return n;
-          const keep = ssccList(n).filter((c) => !n.ssccDone[c]);
+          const done = n.ssccDone;
+          if (n.type !== "label" || !done) return n;
+          const keep = ssccList(n).filter((c) => !done[c]);
           if (keep.length === n.rawCodes.length - 1) return n;
           return { ...n, rawCodes: [n.rawCodes[0], ...keep], ssccNotes: pick(n.ssccNotes, keep), ssccOpts: pick(n.ssccOpts, keep), ssccDone: {} };
         })
     );
 
-  const hasCodes = ([tn, sscc]) => notes.some((n) => n.type === "label" && n.rawCodes?.[0] === tn && ssccList(n).includes(sscc));
+  const hasCodes = ([tn, sscc]: [string, string]) => notes.some((n) => n.type === "label" && n.rawCodes?.[0] === tn && ssccList(n).includes(sscc));
 
-  const findByTn = (tn) => notes.find((n) => n.type === "label" && n.rawCodes?.[0] === tn);
+  const findByTn = (tn: string) => notes.find((n) => n.type === "label" && n.rawCodes?.[0] === tn);
 
-  const addSscc = (tn, sscc, an) =>
+  const addSscc = (tn: string, sscc: string, an?: string) =>
     setNotes((prev) =>
       prev.map((n) =>
         n.type === "label" && n.rawCodes?.[0] === tn && !n.rawCodes.includes(sscc)
@@ -59,28 +62,28 @@ export const useNotes = () => {
       )
     );
 
-  const setSsccNote = (id, code, text) =>
+  const setSsccNote = (id: string, code: string, text: string) =>
     update(id, (n) => {
       const ssccNotes = { ...(n.ssccNotes || {}) };
       if (text) ssccNotes[code] = text; else delete ssccNotes[code];
       return { ...n, ssccNotes };
     });
 
-  const setSsccOpts = (id, code, opts) =>
+  const setSsccOpts = (id: string, code: string, opts: string[]) =>
     update(id, (n) => {
       const ssccOpts = { ...(n.ssccOpts || {}) };
       if (opts?.length) ssccOpts[code] = opts; else delete ssccOpts[code];
       return { ...n, ssccOpts };
     });
 
-  const toggleSscc = (id, code) =>
+  const toggleSscc = (id: string, code: string) =>
     update(id, (n) => {
       const ssccDone = { ...(n.ssccDone || {}) };
       if (ssccDone[code]) delete ssccDone[code]; else ssccDone[code] = true;
       return { ...n, ssccDone, completed: ssccList(n).every((c) => ssccDone[c]) };
     });
 
-  const replaceAll = (list) => setNotes(list);
+  const replaceAll = (list: Note[]) => setNotes(list);
 
   return { notes, add, toggle, remove, clearCompleted, hasCodes, findByTn, addSscc, setSsccNote, setSsccOpts, toggleSscc, replaceAll };
 };

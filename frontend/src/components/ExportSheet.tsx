@@ -1,14 +1,21 @@
 import { Share2, Copy, FileSpreadsheet } from "lucide-react";
 import { toast } from "sonner";
-import { toText, toCsv, shareText, copyText, shareCsv } from "@/lib/exportList";
+import { toText, toCsv, shareText, copyText, shareCsv, type ShareResult } from "@/lib/exportList";
+import type { Note } from "@/types";
 
-const DONE = { shared: "Geteilt", copied: "In die Zwischenablage kopiert", downloaded: "CSV heruntergeladen", aborted: null };
+const DONE: Record<ShareResult, string | null> = { shared: "Geteilt", copied: "In die Zwischenablage kopiert", downloaded: "CSV heruntergeladen", aborted: null };
 
-export const ExportSheet = ({ notes, onClose }) => {
-  const run = async (fn) => {
+interface Props {
+  notes: Note[];
+  onClose: () => void;
+}
+
+export const ExportSheet = ({ notes, onClose }: Props) => {
+  const run = async (fn: () => Promise<ShareResult>) => {
     try {
       const res = await fn();
-      if (DONE[res]) toast.success(DONE[res]);
+      const message = DONE[res];
+      if (message) toast.success(message);
     } catch (e) {
       console.error(e);
       toast.error("Export fehlgeschlagen");

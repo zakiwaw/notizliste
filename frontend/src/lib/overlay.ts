@@ -1,9 +1,19 @@
 // Geometrie für die live mitlaufende Etikett-Schablone (rastet auf den SSCC-/TN-Barcode ein)
-const ctx2d = (cv) => cv.getContext("2d", { willReadFrequently: true });
+export type Pt = [number, number];
+/** Affine Matrix (a, b, c, d, e, f) wie bei CSS `matrix()` */
+export type Matrix = [number, number, number, number, number, number];
+/** Barcode-Lage: Mitte, Winkel, Breite */
+export interface Anchor {
+  c: Pt;
+  a: number;
+  bw: number;
+}
 
-const normalize = (cv) => {
+const ctx2d = (cv: HTMLCanvasElement) => cv.getContext("2d", { willReadFrequently: true })!;
+
+const normalize = (cv: HTMLCanvasElement): HTMLCanvasElement => {
   const w = cv.width, h = cv.height, x = ctx2d(cv), d = x.getImageData(0, 0, w, h), p = d.data;
-  const hist = new Array(256).fill(0), n = w * h;
+  const hist = new Array<number>(256).fill(0), n = w * h;
   for (let i = 0; i < p.length; i += 4) {
     const g = ((p[i] * 299 + p[i + 1] * 587 + p[i + 2] * 114) / 1e3) | 0;
     p[i] = g;
@@ -23,12 +33,13 @@ const normalize = (cv) => {
   return cv;
 };
 
-const warp = (src, an, du, dv0, dv1, ppb, flip) => {
+const warp = (src: CanvasImageSource, an: Anchor, du: number, dv0: number, dv1: number, ppb: number, flip: boolean): HTMLCanvasElement => {
   const f = flip ? -1 : 1;
   const eu = [f * Math.cos(an.a), f * Math.sin(an.a)], ev = [-f * Math.sin(an.a), f * Math.cos(an.a)];
   const W = Math.max(1, Math.round(2 * du * ppb)), H = Math.max(1, Math.round((dv1 - dv0) * ppb)), sc = ppb / an.bw;
   const o = document.createElement("canvas");
-  o.width = W; o.height = H;
+  o.width = W;
+  o.height = H;
   const x = ctx2d(o);
   x.fillStyle = "#fff";
   x.fillRect(0, 0, W, H);
@@ -39,9 +50,9 @@ const warp = (src, an, du, dv0, dv1, ppb, flip) => {
   return normalize(o);
 };
 
-export const anchor = (pts, ox, oy) => {
-  const P = pts.map((p) => [p.x + ox, p.y + oy]);
-  const d = (i, j) => Math.hypot(P[j][0] - P[i][0], P[j][1] - P[i][1]);
+export const anchor = (pts: { x: number; y: number }[], ox: number, oy: number): Anchor => {
+  const P = pts.map((p): Pt => [p.x + ox, p.y + oy]);
+  const d = (i: number, j: number) => Math.hypot(P[j][0] - P[i][0], P[j][1] - P[i][1]);
   const l0 = (d(0, 1) + d(2, 3)) / 2, l1 = (d(1, 2) + d(3, 0)) / 2, k = l0 >= l1 ? 0 : 1;
   const a = P[k], b = P[(k + 1) % 4];
   return {
@@ -51,16 +62,16 @@ export const anchor = (pts, ox, oy) => {
   };
 };
 
-const energy = (cv) => {
+const energy = (cv: HTMLCanvasElement): number => {
   const w = cv.width, h = cv.height, d = ctx2d(cv).getImageData(0, 0, w, h).data;
   let e = 0;
   for (let y = 0; y < h; y++) for (let x = 0; x < w - 1; x++) { const i = (y * w + x) * 4; e += Math.abs(d[i] - d[i + 4]); }
   return e / (w * h);
 };
 
-const vertical = (v, an) => {
+const vertical = (v: CanvasImageSource, an: Anchor): number | null => {
   const ppb = 200, cv = warp(v, an, 0.4, -0.6, 0.6, ppb, false), w = cv.width, h = cv.height;
-  const d = ctx2d(cv).getImageData(0, 0, w, h).data, E = new Array(h).fill(0);
+  const d = ctx2d(cv).getImageData(0, 0, w, h).data, E = new Array<number>(h).fill(0);
   for (let y = 0; y < h; y++) {
     let e = 0;
     for (let x = 0; x < w - 1; x++) { const i = (y * w + x) * 4; e += Math.abs(d[i] - d[i + 4]); }
@@ -81,17 +92,17 @@ const vertical = (v, an) => {
   return -0.6 + ((t + u) / 2 + 0.5) / ppb;
 };
 
-const shift = (an, vc) => {
+const shift = (an: Anchor, vc: number): Anchor => {
   const ev = [-Math.sin(an.a), Math.cos(an.a)];
   return { c: [an.c[0] + vc * an.bw * ev[0], an.c[1] + vc * an.bw * ev[1]], a: an.a, bw: an.bw };
 };
 
-export const refine = (v, an) => {
+export const refine = (v: CanvasImageSource, an: Anchor): Anchor & { ok: boolean } => {
   let cur = an, ok = false;
   const v1 = vertical(v, cur);
   if (v1 !== null) { cur = shift(cur, v1); ok = true; }
   let best = cur.a, be = -1;
-  const tryAngle = (a) => {
+  const tryAngle = (a: number) => {
     const e = energy(warp(v, { c: cur.c, a, bw: cur.bw }, 0.45, -0.08, 0.08, 160, false));
     if (e > be) { be = e; best = a; }
   };
@@ -105,23 +116,23 @@ export const refine = (v, an) => {
   return { c: cur.c, a: cur.a, bw: cur.bw, ok };
 };
 
-export const matrixFromAnchor = (an, flip, ox, oy, sc) => {
+export const matrixFromAnchor = (an: Anchor, flip: boolean, ox: number, oy: number, sc: number): Matrix => {
   const f = flip ? -1 : 1, s = (sc * an.bw) / 1e3;
   const eu = [f * Math.cos(an.a), f * Math.sin(an.a)], ev = [-f * Math.sin(an.a), f * Math.cos(an.a)];
   return [s * eu[0], s * eu[1], s * ev[0], s * ev[1], sc * an.c[0] + ox, sc * an.c[1] + oy];
 };
 
-export const matrixFromPair = (d1, d2, g2, ox, oy, sc) => {
+export const matrixFromPair = (d1: Pt, d2: Pt, g2: Pt, ox: number, oy: number, sc: number): Matrix => {
   const dx = d2[0] - d1[0], dy = d2[1] - d1[1];
   const s = Math.hypot(dx, dy) / Math.hypot(g2[0], g2[1]), th = Math.atan2(dy, dx) - Math.atan2(g2[1], g2[0]);
   const k = sc * s, co = Math.cos(th), si = Math.sin(th);
   return [k * co, k * si, -k * si, k * co, sc * d1[0] + ox, sc * d1[1] + oy];
 };
 
-export const defaultMatrix = (cw, ch, fw, fh) => {
+export const defaultMatrix = (cw: number, ch: number, fw: number, fh: number): Matrix => {
   const s = Math.min(fw / 1656, fh / 2377);
   return [s, 0, 0, s, cw / 2 + 74 * s, ch / 2 + 518.5 * s];
 };
 
 // Abstand TN-Barcode → SSCC-Barcode in Schablonen-Einheiten (Typ 1)
-export const TN_OFFSET = [-82.8, -1276.2];
+export const TN_OFFSET: Pt = [-82.8, -1276.2];

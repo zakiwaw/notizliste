@@ -1,5 +1,5 @@
 // Haptik + Ton: iOS hat kein navigator.vibrate, Fallback über einen Switch-Checkbox-Klick
-export const buzz = (times) => {
+export const buzz = (times: 1 | 2): void => {
   try {
     if (navigator.vibrate) {
       navigator.vibrate(times === 2 ? [70, 70, 70] : 80);
@@ -16,25 +16,33 @@ export const buzz = (times) => {
     l.click();
     if (times === 2) setTimeout(() => l.click(), 110);
     setTimeout(() => l.remove(), 500);
-  } catch (_) {}
+  } catch {
+    /* Haptik ist nur ein Zusatz */
+  }
 };
 
-let audio = null;
-const audioCtx = () => {
-  const A = window.AudioContext || window.webkitAudioContext;
+let audio: AudioContext | null = null;
+const audioCtx = (): AudioContext | null => {
+  const A = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
   if (!A) return null;
   audio = audio || new A();
-  if (audio.state === "suspended" && audio.resume) audio.resume();
+  if (audio.state === "suspended" && audio.resume) void audio.resume();
   return audio;
 };
 
-export const unlockAudio = () => {
-  const u = () => { try { audioCtx(); } catch (_) {} };
+export const unlockAudio = (): void => {
+  const u = () => {
+    try {
+      audioCtx();
+    } catch {
+      /* Ton ist nur ein Zusatz */
+    }
+  };
   document.addEventListener("pointerdown", u, { passive: true });
   document.addEventListener("touchend", u, { passive: true });
 };
 
-export const beep = () => {
+export const beep = (): void => {
   try {
     const ac = audioCtx();
     if (!ac) return;
@@ -52,5 +60,7 @@ export const beep = () => {
       o.start(t);
       o.stop(t + 0.19);
     });
-  } catch (_) {}
+  } catch {
+    /* Ton ist nur ein Zusatz */
+  }
 };

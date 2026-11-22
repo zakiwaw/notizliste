@@ -1,12 +1,20 @@
 import { useState } from "react";
 import { OPTIONS } from "@/lib/notes";
+import type { Note } from "@/types";
 
-export const NotePage = ({ note, code, onSave, onClose }) => {
-  const [sel, setSel] = useState((note.ssccOpts || {})[code] || []);
+interface Props {
+  note: Note;
+  code: string;
+  onSave: (opts: string[], text: string) => void;
+  onClose: () => void;
+}
+
+export const NotePage = ({ note, code, onSave, onClose }: Props) => {
+  const [sel, setSel] = useState<string[]>((note.ssccOpts || {})[code] || []);
   const [text, setText] = useState((note.ssccNotes || {})[code] || "");
   const [open, setOpen] = useState(true);
 
-  const toggleOpt = (o) => setSel((p) => (p.includes(o) ? p.filter((q) => q !== o) : [...p, o]));
+  const toggleOpt = (o: string) => setSel((p) => (p.includes(o) ? p.filter((q) => q !== o) : [...p, o]));
   const save = () => { onSave(sel, text.trim()); onClose(); };
 
   return (
@@ -46,7 +54,7 @@ export const NotePage = ({ note, code, onSave, onClose }) => {
         enterKeyHint="done"
         data-testid="np-text"
         onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => e.key === "Enter" && e.target.blur()}
+        onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
       />
       <button type="button" className="np-save" onClick={save} data-testid="np-save">Speichern</button>
     </div>

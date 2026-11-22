@@ -1,10 +1,9 @@
-import { prepareZXingModule, readBarcodes } from "zxing-wasm/reader";
+import { prepareZXingModule, readBarcodes, type ReaderOptions, type ReadResult } from "zxing-wasm/reader";
 
-const base = process.env.PUBLIC_URL || "";
-
+// Die WASM-Datei liegt lokal unter zxing/ (offline-fähig) und wird relativ zur App geladen
 prepareZXingModule({
   overrides: {
-    locateFile: (path, prefix) => (path.endsWith(".wasm") ? `${base}/zxing/${path}` : prefix + path),
+    locateFile: (path: string, prefix: string) => (path.endsWith(".wasm") ? `${import.meta.env.BASE_URL}zxing/${path}` : prefix + path),
   },
   fireImmediately: true,
 });
@@ -12,7 +11,11 @@ prepareZXingModule({
 let skipHard = false;
 
 // Erst ein schneller Durchlauf; der gründliche nur, wenn noch etwas fehlt und er zuletzt mehr gefunden hat
-export const readBarcodesFast = async (img, opts, complete) => {
+export const readBarcodesFast = async (
+  img: ImageData,
+  opts: ReaderOptions,
+  complete: (found: ReadResult[]) => boolean,
+): Promise<ReadResult[]> => {
   const fast = await readBarcodes(img, { ...opts, tryHarder: false, tryDownscale: false });
   if (complete(fast)) return fast;
   if (fast.length && skipHard) {

@@ -1,10 +1,21 @@
+import type { ElementType } from "react";
 import { X } from "lucide-react";
 import { SsccRow } from "@/components/SsccRow";
 import { ssccList, isSsccDone } from "@/lib/notes";
+import type { Note } from "@/types";
 
-export const NoteItem = ({ note, onToggle, onRemove, onEditSscc, onToggleSscc, onShowSscc }) => {
+interface Props {
+  note: Note;
+  onToggle: (id: string) => void;
+  onRemove: (id: string) => void;
+  onEditSscc: (id: string, code: string) => void;
+  onToggleSscc: (id: string, code: string) => void;
+  onShowSscc: (code: string) => void;
+}
+
+export const NoteItem = ({ note, onToggle, onRemove, onEditSscc, onToggleSscc, onShowSscc }: Props) => {
   const isLabel = note.type === "label";
-  const Body = isLabel ? "div" : "button";
+  const Body: ElementType = isLabel ? "div" : "button";
   return (
     <li className={`note ${note.completed ? "done" : ""}`} data-testid={`note-item-${note.id}`}>
       <Body

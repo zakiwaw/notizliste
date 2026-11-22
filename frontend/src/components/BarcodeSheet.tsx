@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type TouchEvent } from "react";
 import { RotateCw, X } from "lucide-react";
 import { gs1128Widths } from "@/lib/code128";
 
@@ -8,12 +8,26 @@ const CLOSE_SPEED = 0.6; // oder schneller als so viele px/ms (Wisch) -> schlie�
 const START_ZONE = 0.5; // Wischen zählt nur, wenn der Finger in der oberen Hälfte des Bildschirms startet
 const ANIM_MS = 220;
 
-export const BarcodeSheet = ({ code, onClose }) => {
+interface Props {
+  code: string;
+  onClose: () => void;
+}
+
+interface Drag {
+  on: boolean;
+  y0: number;
+  y: number;
+  t: number;
+  v: number;
+  dy: number;
+}
+
+export const BarcodeSheet = ({ code, onClose }: Props) => {
   const [wide, setWide] = useState(false);
   const [dy, setDy] = useState(0);
   const [settling, setSettling] = useState(false); // true = Übergang animieren (Loslassen / Schließen)
   const [, redraw] = useState(0);
-  const drag = useRef({ on: false, y0: 0, y: 0, t: 0, v: 0, dy: 0 });
+  const drag = useRef<Drag>({ on: false, y0: 0, y: 0, t: 0, v: 0, dy: 0 });
   const closing = useRef(false);
 
   const dismiss = useCallback(() => {
@@ -26,7 +40,7 @@ export const BarcodeSheet = ({ code, onClose }) => {
 
   useEffect(() => {
     const onResize = () => redraw((n) => n + 1);
-    const onKey = (e) => e.key === "Escape" && dismiss();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && dismiss();
     window.addEventListener("resize", onResize);
     window.addEventListener("keydown", onKey);
     return () => {
@@ -35,19 +49,20 @@ export const BarcodeSheet = ({ code, onClose }) => {
     };
   }, [dismiss]);
 
-  const onTouchStart = (e) => {
+  const onTouchStart = (e: TouchEvent) => {
     if (closing.current) return;
     const y = e.touches[0].clientY;
     if (y > window.innerHeight * START_ZONE) return; // nur Wischen aus der oberen Hälfte schließt
     drag.current = { on: true, y0: y, y, t: e.timeStamp, v: 0, dy: 0 };
     setSettling(false);
   };
-  const onTouchMove = (e) => {
+  const onTouchMove = (e: TouchEvent) => {
     const d = drag.current;
     if (!d.on) return;
     const y = e.touches[0].clientY, dt = e.timeStamp - d.t;
     if (dt > 0) d.v = (y - d.y) / dt;
-    d.y = y; d.t = e.timeStamp;
+    d.y = y;
+    d.t = e.timeStamp;
     d.dy = Math.max(0, y - d.y0);
     setDy(d.dy);
   };
@@ -61,7 +76,7 @@ export const BarcodeSheet = ({ code, onClose }) => {
   };
 
   const { bars, total } = useMemo(() => {
-    const out = [];
+    const out: [number, number][] = [];
     let x = QUIET;
     [...gs1128Widths(code)].forEach((c, i) => {
       if (i % 2 === 0) out.push([x, +c]);

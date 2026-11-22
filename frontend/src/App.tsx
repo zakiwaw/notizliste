@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import "@/App.css";
 import { Plus, ScanBarcode, Keyboard, Share2 } from "lucide-react";
 import { Toaster, toast } from "sonner";
@@ -11,33 +11,34 @@ import { BarcodeSheet } from "@/components/BarcodeSheet";
 import { ExportSheet } from "@/components/ExportSheet";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { uid } from "@/lib/notes";
+import type { NoteTarget } from "@/types";
 
 export default function App() {
   const n = useNotes();
   const [text, setText] = useState("");
   const [scanning, setScanning] = useState(false);
   const [manual, setManual] = useState(false);
-  const [notePage, setNotePage] = useState(null);
-  const [barcode, setBarcode] = useState(null);
+  const [notePage, setNotePage] = useState<NoteTarget | null>(null);
+  const [barcode, setBarcode] = useState<string | null>(null);
   const [exporting, setExporting] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
 
   const hasCompleted = n.notes.some((x) => x.completed || Object.values(x.ssccDone || {}).some(Boolean));
 
-  const withUndo = (message, mutate) => {
+  const withUndo = (message: string, mutate: () => void) => {
     const snapshot = n.notes;
     mutate();
     toast(message, { action: { label: "Rückgängig", onClick: () => n.replaceAll(snapshot) }, duration: 6000 });
   };
 
-  const submit = (e) => {
+  const submit = (e: FormEvent) => {
     e.preventDefault();
     if (!text.trim()) return;
     n.add({ text: text.trim() });
     setText("");
   };
 
-  const onLabel = (tn, sscc, an) => {
+  const onLabel = (tn: string, sscc: string, an?: string) => {
     const existing = n.findByTn(tn);
     if (existing) {
       n.addSscc(tn, sscc, an);
@@ -50,7 +51,7 @@ export default function App() {
     }
   };
 
-  const onManualSubmit = (tn, sscc, an) => {
+  const onManualSubmit = (tn: string, sscc: string, an?: string) => {
     if (n.hasCodes([tn, sscc])) return toast.error("Diese SSCC ist schon in der Liste");
     setManual(false);
     onLabel(tn, sscc, an);
@@ -106,7 +107,7 @@ export default function App() {
         />
       )}
       {manual && <ManualEntry onSubmit={onManualSubmit} onClose={() => setManual(false)} />}
-      {pageNote && (
+      {notePage && pageNote && (
         <NotePage
           key={notePage.id + notePage.code}
           note={pageNote}

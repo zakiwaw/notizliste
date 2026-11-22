@@ -1,9 +1,12 @@
 import { ssccList, isSsccDone } from "@/lib/notes";
+import type { Note } from "@/types";
+
+export type ShareResult = "shared" | "aborted" | "copied" | "downloaded";
 
 const stamp = () => new Date().toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" });
-const box = (done) => (done ? "☑" : "☐");
+const box = (done: boolean) => (done ? "☑" : "☐");
 
-export const toText = (notes) => {
+export const toText = (notes: Note[]): string => {
   const open = notes.filter((n) => !n.completed).length;
   const lines = [`Notizliste – ${stamp()}`, `Offen: ${open} · Erledigt: ${notes.length - open}`, ""];
   for (const n of notes) {
@@ -20,10 +23,10 @@ export const toText = (notes) => {
   return lines.join("\n");
 };
 
-const csvCell = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+const csvCell = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
 
-export const toCsv = (notes) => {
-  const rows = [["Typ", "TN", "AN", "SSCC", "Status", "Optionen", "Notiz"]];
+export const toCsv = (notes: Note[]): string => {
+  const rows: (string | undefined)[][] = [["Typ", "TN", "AN", "SSCC", "Status", "Optionen", "Notiz"]];
   for (const n of notes) {
     if (n.type === "label") {
       const list = ssccList(n);
@@ -35,28 +38,30 @@ export const toCsv = (notes) => {
       rows.push(["Notiz", "", "", "", n.completed ? "erledigt" : "offen", "", n.text]);
     }
   }
-  return "\uFEFF" + rows.map((r) => r.map(csvCell).join(";")).join("\r\n");
+  return "﻿" + rows.map((r) => r.map(csvCell).join(";")).join("\r\n");
 };
 
-const fileName = (ext) => `notizliste-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.${ext}`;
+const fileName = (ext: string) => `notizliste-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, "-")}.${ext}`;
 
-export const shareText = async (text) => {
+const isAbort = (e: unknown) => e instanceof Error && e.name === "AbortError";
+
+export const shareText = async (text: string): Promise<ShareResult> => {
   if (navigator.share) {
-    try { await navigator.share({ title: "Notizliste", text }); return "shared"; } catch (e) { if (e.name === "AbortError") return "aborted"; }
+    try { await navigator.share({ title: "Notizliste", text }); return "shared"; } catch (e) { if (isAbort(e)) return "aborted"; }
   }
   await navigator.clipboard.writeText(text);
   return "copied";
 };
 
-export const copyText = async (text) => {
+export const copyText = async (text: string): Promise<ShareResult> => {
   await navigator.clipboard.writeText(text);
   return "copied";
 };
 
-export const shareCsv = async (csv) => {
+export const shareCsv = async (csv: string): Promise<ShareResult> => {
   const file = new File([csv], fileName("csv"), { type: "text/csv;charset=utf-8" });
   if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    try { await navigator.share({ files: [file], title: "Notizliste" }); return "shared"; } catch (e) { if (e.name === "AbortError") return "aborted"; }
+    try { await navigator.share({ files: [file], title: "Notizliste" }); return "shared"; } catch (e) { if (isAbort(e)) return "aborted"; }
   }
   const url = URL.createObjectURL(file);
   const a = Object.assign(document.createElement("a"), { href: url, download: file.name });
