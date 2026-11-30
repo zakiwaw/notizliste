@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { X, Zap, ZapOff, Keyboard } from "lucide-react";
 import type { ReadResult } from "zxing-wasm/reader";
 import { readBarcodesFast } from "@/lib/barcode";
+import { acquireCamera, releaseCamera } from "@/lib/camera";
 import { loadOcr } from "@/lib/ocr";
 import { createCapture, ssccGueltig } from "@/lib/capture";
 import { anchor, refine, matrixFromAnchor, matrixFromPair, defaultMatrix, TN_OFFSET, type Matrix } from "@/lib/overlay";
@@ -187,11 +188,8 @@ export const Scanner = ({ onClose, onLabel, isDuplicate, onManual }: Props) => {
 
     (async () => {
       try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-        });
-        if (stop) return stream.getTracks().forEach((t) => t.stop());
+        stream = await acquireCamera();
+        if (stop) { stream = undefined; releaseCamera(); return; }
         const track = stream.getVideoTracks()[0];
         st.current.track = track;
         if ((track.getCapabilities?.() as TorchCaps | undefined)?.torch) setTorch({ available: true, on: false });
@@ -209,7 +207,7 @@ export const Scanner = ({ onClose, onLabel, isDuplicate, onManual }: Props) => {
       if (frame) video?.cancelVideoFrameCallback?.(frame);
       clearTimeout(st.current.mt);
       clearTimeout(st.current.at);
-      stream?.getTracks().forEach((t) => t.stop());
+      if (stream) releaseCamera();
     };
   }, []);
 

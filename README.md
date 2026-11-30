@@ -13,6 +13,7 @@ React 18 + **TypeScript** (strict) + **Vite**, Tests mit **Vitest**. Läuft rein
   - `src/components/BarcodeSheet.tsx` – SSCC als GS1-128 im Vollbild, Wischen nach unten schließt
   - `src/lib/capture.ts` – Erfassungslogik (Abstimmung über Frames, SSCC-Prüfziffer, AN/Reference-OCR)
   - `src/lib/code128.ts` – GS1-128-Encoder für die Barcode-Anzeige
+  - `src/lib/camera.ts` – hält die Kamera nach dem Scan 45 s bereit, damit der nächste Scan sofort startet
   - `src/lib/barcode.ts`, `ocr.ts`, `overlay.ts` – zxing, tesseract, Etikett-Schablone
   - `src/hooks/useNotes.ts` – Liste im `localStorage` (`notizliste.v1`, kompatibel zur alten App)
   - `src/types.ts` – gemeinsame Typen (`Note` usw.)
