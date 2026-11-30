@@ -10,7 +10,7 @@ React 18 + **TypeScript** (strict) + **Vite**, Tests mit **Vitest**. Läuft rein
 
 - `frontend/` – App-Quellcode
   - `src/components/Scanner.tsx` – Kamera, Barcode (zxing-wasm) + OCR (tesseract.js), live Etikett-Schablone, Taschenlampe
-  - `src/components/BarcodeSheet.tsx` – SSCC als GS1-128 im Vollbild, Wischen nach unten schließt
+  - `src/components/BarcodeSheet.tsx` – SSCC als GS1-128 im Halbhöhen-Fenster (wie Klarna), Schließen per Wischen, Tippen daneben oder Esc
   - `src/lib/capture.ts` – Erfassungslogik (Abstimmung über Frames, SSCC-Prüfziffer, AN/Reference-OCR)
   - `src/lib/code128.ts` – GS1-128-Encoder für die Barcode-Anzeige
   - `src/lib/camera.ts` – hält die Kamera nach dem Scan 45 s bereit, damit der nächste Scan sofort startet
