@@ -33,7 +33,7 @@ const CONFIG = {
   // Textzonen relativ zur SSCC-Barcodebreite W (dx/dy = Mitte, w/h = Größe, px = Pixel pro W im Crop)
   zonen: {
     // th = erwartete Schrifthöhe; die Textzeile wird innerhalb der (großzügigen) Zone gesucht
-    an: { dx: 0.02, dy: -1.535, w: 0.86, h: 0.40, th: 0.143, px: 300 },
+    an: { dx: -0.03, dy: -1.535, w: 1.1, h: 0.40, th: 0.143, px: 300 },
     ref: { dx: 0.02, dy: -0.966, w: 0.66, h: 0.26, th: 0.08, px: 560 },
   } satisfies Record<string, Zone>,
   zxing: {
